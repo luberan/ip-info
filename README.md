@@ -101,12 +101,14 @@ and clipboard errors. Browser tests use jsdom; production has no jsdom dependenc
 
 `npm run test:smoke` runs `npm run build` once. This type-checks the Worker and
 browser code, bundles the browser assets, and builds the Worker in `.wrangler/build`
-with `wrangler deploy --dry-run`. Both smoke suites use that Worker bundle.
-Wrangler's local runtime checks asset and API routing, 404 pages, UTF-8 validation,
-HTTP methods, security headers and cache policy. A second local runtime intercepts
-all outbound requests to verify IPv4 and IPv6 network and PTR results, including
-the case where IPinfo fails and reverse DNS succeeds. The suites run without
-Cloudflare credentials or requests to live lookup providers.
+with `wrangler deploy --dry-run`. Both smoke suites run that Worker bundle in
+Wrangler's test harness, so Miniflare and its transitive dependencies are updated
+with Wrangler rather than pinned separately. The first suite checks asset and API
+routing, 404 pages, UTF-8 validation, HTTP methods, security headers and cache
+policy. The lookup suite intercepts all outbound requests to verify IPv4 and IPv6
+network and PTR results, including the case where IPinfo fails and reverse DNS
+succeeds. The suites run without Cloudflare credentials or requests to live lookup
+providers.
 
 ## GitHub automation
 

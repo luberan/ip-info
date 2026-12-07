@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { Miniflare, Response } from "miniflare";
+import { mock } from "node:test";
+import { createTestHarness } from "wrangler";
 
-const config = JSON.parse(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
-const bundle = readFileSync(new URL("../.wrangler/build/index.js", import.meta.url), "utf8");
 const fixtures = {
   ipv4: { ip: "8.8.8.8", ptr: "8.8.8.8.in-addr.arpa", hostname: "v4.example.net", asn: "AS64500" },
   ipv6: {
@@ -16,47 +14,38 @@ const token = "local-smoke-test";
 const calls = [];
 let ipinfoUnavailable = false;
 
-// Every Worker subrequest is handled locally, including unexpected destinations.
-const runtime = new Miniflare({
-  cf: false,
+const runtime = createTestHarness({
   workers: [{
-    config: {
-      name: config.name,
-      compatibilityDate: config.compatibility_date,
-      compatibilityFlags: config.compatibility_flags,
-      manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: bundle } } },
-      env: { IPINFO_TOKEN: { type: "text", value: token } },
-    },
-    dev: {
-      outboundService: {
-        type: "fetcher",
-        /** @param {import("miniflare").Request} request */
-        handler(request) {
-          const url = new URL(request.url);
-          calls.push(url.href);
-          assert.equal(request.method, "GET");
-          for (const fixture of Object.values(fixtures)) {
-            if (url.href === ipinfoUrl(fixture.ip)) {
-              assert.equal(request.headers.get("Authorization"), `Bearer ${token}`);
-              return ipinfoUnavailable
-                ? new Response(null, { status: 503 })
-                : Response.json({ ip: fixture.ip, asn: fixture.asn });
-            }
-            if (url.href === dnsUrl(fixture.ptr)) {
-              assert.equal(request.headers.get("Authorization"), null);
-              assert.equal(request.headers.get("Accept"), "application/dns-json");
-              return Response.json({
-                Status: 0, Question: [{ name: fixture.ptr, type: 12 }],
-                Answer: [{ name: fixture.ptr, type: 12, data: fixture.hostname + "." }],
-              }, { headers: { "Content-Type": "application/dns-json" } });
-            }
-          }
-          throw new Error("Unexpected lookup destination");
-        },
-      },
-    },
+    configPath: new URL("../wrangler.jsonc", import.meta.url),
+    prebuiltWorkerDir: new URL("../.wrangler/build/", import.meta.url),
+    secrets: { IPINFO_TOKEN: token },
   }],
 });
+
+// Wrangler forwards Worker subrequests to Node's global fetch.
+/** @type {typeof fetch} */
+const handleOutboundFetch = async (input, init) => {
+  const request = new Request(input, init);
+  calls.push(request.url);
+  assert.equal(request.method, "GET");
+  for (const fixture of Object.values(fixtures)) {
+    if (request.url === ipinfoUrl(fixture.ip)) {
+      assert.equal(request.headers.get("Authorization"), `Bearer ${token}`);
+      return ipinfoUnavailable
+        ? new Response(null, { status: 503 })
+        : Response.json({ ip: fixture.ip, asn: fixture.asn });
+    }
+    if (request.url === dnsUrl(fixture.ptr)) {
+      assert.equal(request.headers.get("Authorization"), null);
+      assert.equal(request.headers.get("Accept"), "application/dns-json");
+      return Response.json({
+        Status: 0, Question: [{ name: fixture.ptr, type: 12 }],
+        Answer: [{ name: fixture.ptr, type: 12, data: fixture.hostname + "." }],
+      }, { headers: { "Content-Type": "application/dns-json" } });
+    }
+  }
+  throw new Error("Unexpected lookup destination");
+};
 
 /** @param {string} ip */
 function ipinfoUrl(ip) { return `https://api.ipinfo.io/lite/${encodeURIComponent(ip)}`; }
@@ -66,7 +55,7 @@ function dnsUrl(ptr) { return `https://cloudflare-dns.com/dns-query?name=${ptr}&
 
 /** @param {{ipv4?: string, ipv6?: string}} body */
 async function lookup(body) {
-  const response = await runtime.dispatchFetch("https://example.test/api/lookup", {
+  const response = await runtime.fetch("https://example.test/api/lookup", {
     method: "POST", headers: { "Content-Type": "application/json", Origin: "https://example.test" },
     body: JSON.stringify(body), signal: AbortSignal.timeout(10_000),
   });
@@ -77,7 +66,9 @@ async function lookup(body) {
   return JSON.parse(content);
 }
 
+const fetchMock = mock.method(globalThis, "fetch", handleOutboundFetch);
 try {
+  await runtime.listen();
   const result = await lookup({ ipv4: fixtures.ipv4.ip, ipv6: fixtures.ipv6.ip });
   for (const [family, fixture] of Object.entries(fixtures)) {
     const row = result[family];
@@ -100,5 +91,5 @@ try {
   assert.deepEqual(calls.sort(), [ipinfoUrl(fixtures.ipv4.ip), dnsUrl(fixtures.ipv4.ptr)].sort());
   console.log("PASS reverse DNS survives an IPinfo outage");
 } finally {
-  await runtime.dispose();
+  await runtime.close().finally(() => fetchMock.mock.restore());
 }
