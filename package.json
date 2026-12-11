@@ -33,5 +33,9 @@
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
     "wrangler": "^4.171.0"
+  },
+  "overrides": {
+    "undici@^7.0.0": "7.30.5",
+    "undici@^8.0.0": "8.14.1"
   }
 }
