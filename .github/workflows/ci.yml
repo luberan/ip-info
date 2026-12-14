@@ -32,11 +32,12 @@ jobs:
           cache: npm
       - name: Install locked dependencies
         run: npm ci
-      - name: Run unit and frontend tests
-        run: npm test
-      - name: Check types, build and smoke-test the deployment bundle
-        run: npm run test:smoke
+      - name: Run unit and frontend tests with coverage thresholds
+        run: npm run test:coverage
+      - name: Check types, build and test the bundle in Workers and Chrome
+        run: npm run test:browser
       - name: Audit locked production and development dependencies
+        if: ${{ !cancelled() }}
         run: npm audit --audit-level=high
 
   compatibility:

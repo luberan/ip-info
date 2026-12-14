@@ -86,6 +86,25 @@ describe("Cloudflare DNS over HTTPS", () => {
     expect(await reverseDns(IPV4)).toEqual({ status: "error", names: [], reason: "http_error" });
   });
 
+  it("ignores other record types and accepts exactly 64 answers", async () => {
+    const ptr = { name: ptrName(IPV4), type: 12, data: "resolver.example.net." };
+    const Answer = [{ name: ptr.name, type: 46, data: "signature" }, ...Array(63).fill(ptr)];
+    fetchMock.mockResolvedValueOnce(Response.json({ Status: 0, Answer }));
+    fetchMock.mockResolvedValueOnce(Response.json({ Status: 0, Answer: [...Answer, ptr] }));
+    expect(await reverseDns(IPV4)).toEqual({ status: "ok", names: ["resolver.example.net"], reason: null });
+    expect(await reverseDns(IPV4)).toEqual({ status: "error", names: [], reason: "invalid_response" });
+  });
+
+  it.each([
+    ["a.example.", "b.example."],
+    ["a.example.", "invalid..example."],
+    ["a.example.", "x".repeat(64) + ".example."],
+  ])("rejects conflicting or malformed CNAME targets %s and %s", async (first, second) => {
+    const Answer = [first, second].map((data) => ({ name: ptrName(IPV4), type: 5, data }));
+    fetchMock.mockResolvedValueOnce(Response.json({ Status: 0, Answer }));
+    expect(await reverseDns(IPV4)).toEqual({ status: "error", names: [], reason: "invalid_response" });
+  });
+
   it("does not send malformed or private addresses upstream", async () => {
     await expect(reverseDns("127.0.0.1")).rejects.toThrow(TypeError);
     await expect(reverseDns("not-an-ip")).rejects.toThrow(TypeError);

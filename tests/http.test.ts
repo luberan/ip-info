@@ -36,6 +36,24 @@ describe("bounded JSON transport", () => {
     await expect(readTextLimited(body, 1024)).rejects.toMatchObject({ code: "invalid_encoding" });
   });
 
+  it("distinguishes an empty body from a missing declared payload", async () => {
+    expect(await readTextLimited(null, 10, undefined, 0)).toBe("");
+    await expect(readTextLimited(null, 10, undefined, 1)).rejects.toMatchObject({ code: "invalid_content_length" });
+  });
+
+  it("decodes a multi-byte character split across chunks and ignores empty chunks", async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(Uint8Array.of(0xc3));
+        controller.enqueue(new Uint8Array());
+        controller.enqueue(Uint8Array.of(0xa9));
+        controller.close();
+      },
+    });
+    expect(await readTextLimited(body, 2, undefined, 2)).toBe("\u00e9");
+    expect(body.locked).toBe(false);
+  });
+
   it("copies each chunk before the stream reuses the underlying memory", async () => {
     const bytes = new Uint8Array(1);
     let remaining = 2;

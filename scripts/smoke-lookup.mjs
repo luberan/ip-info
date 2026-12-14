@@ -70,7 +70,7 @@ async function lookup(body) {
 
 const fetchMock = mock.method(globalThis, "fetch", handleOutboundFetch);
 try {
-  await runtime.listen();
+  const { url } = await runtime.listen();
   const result = await lookup({ ipv4: fixtures.ipv4.ip, ipv6: fixtures.ipv6.ip });
   for (const [family, fixture] of Object.entries(fixtures)) {
     const row = result[family];
@@ -92,6 +92,15 @@ try {
   assert.deepEqual(partial.ipv4.reverseDns, result.ipv4.reverseDns);
   assert.deepEqual(calls.sort(), [ipinfoUrl(fixtures.ipv4.ip), dnsUrl(fixtures.ipv4.ptr)].sort());
   console.log("PASS reverse DNS survives an IPinfo outage");
+
+  if (process.argv.includes("--browser")) {
+    ipinfoUnavailable = false;
+    calls.length = 0;
+    const { checkBrowser } = await import("./smoke-browser.mjs");
+    await checkBrowser(url, fixtures);
+    const expected = Object.values(fixtures).flatMap(({ ip, ptr }) => [ipinfoUrl(ip), dnsUrl(ptr)]);
+    assert.deepEqual(calls.sort(), [...expected, ipinfoUrl(fixtures.ipv4.ip), dnsUrl(fixtures.ipv4.ptr)].sort());
+  }
 } finally {
   await runtime.close().finally(() => fetchMock.mock.restore());
 }

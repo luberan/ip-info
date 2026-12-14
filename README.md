@@ -99,8 +99,28 @@ Tests cover strict address parsing and special-purpose ranges, compressed and
 embedded IPv6 PTR names, request limits, methods/origins, missing metadata/token,
 partial failures, timeouts (including stalled bodies), no-store headers, browser
 concurrency, fallback association, safe DOM rendering, stale refresh cancellation,
-history restoration, and clipboard errors. Browser tests use jsdom. Production
-has no jsdom dependency.
+history restoration, and clipboard errors. The frontend unit tests use jsdom.
+
+The main CI job runs the following checks after `npm ci`.
+
+```sh
+npm run test:coverage
+npm run test:browser
+npm audit --audit-level=high
+```
+
+`test:coverage` runs Vitest with V8 coverage across `src/**/*.ts` and writes
+`coverage/index.html`. The suite requires at least 95% coverage for lines,
+statements and functions, and 90% for branches.
+
+`test:browser` includes the full `test:smoke` build and checks below. It also
+drives the local Worker in headless Chrome via Playwright. It checks both
+address families, copy feedback at three viewport widths, removal of stale
+IPv6 data after refresh, and the connection link with JavaScript disabled.
+Browser requests to ipify and Worker requests to IPinfo and DNS use fixtures.
+The Ubuntu CI runner includes Chrome. Locally, install Chrome or Chromium and
+set `CHROME_PATH` to the executable if needed. The ordinary `npm test` and
+`npm run test:smoke` commands work without a browser installation.
 
 `npm run test:smoke` runs `npm run build` once. This type-checks the Worker and
 browser code, bundles the browser assets, and builds the Worker in `.wrangler/build`
@@ -115,8 +135,8 @@ providers.
 
 ## GitHub automation
 
-GitHub Actions runs tests, type checks, build validation, runtime smoke checks
-and a dependency audit on pull requests, pushes to `main`, weekly, and on manual request.
+GitHub Actions runs coverage, type checks, build validation, Worker and browser
+tests and a dependency audit on pull requests, pushes to `main`, weekly, and on manual request.
 The main job uses the production Node version from `.node-version`; compatibility
 jobs also test the supported Node 22 minimum and current Node 26 releases.
 
@@ -130,6 +150,7 @@ jobs also test the supported Node 22 minimum and current Node 26 releases.
   vulnerabilities receive a failed check, including development dependencies.
   The CI job also runs `npm audit --audit-level=high` against the full lockfile
   so newly disclosed vulnerabilities in unchanged packages are checked as well.
+  This audit runs even when another check fails, unless the job is cancelled.
 - **OpenSSF Scorecard:** trusted-branch and weekly supply-chain posture checks,
   uploaded to GitHub's code-scanning dashboard. Results are not published to a
   separate external Scorecard service and need no extra token.
@@ -394,7 +415,7 @@ src/
     http.ts, response.ts      Deadlines, bounded JSON, secure API responses
     types.ts, validation.ts   Response contracts and validation helpers
 tests/                       Mocked Worker, IP, DNS, HTTP, browser, config tests
-scripts/smoke*.mjs            Real Workers runtime routing and lookup checks
+scripts/smoke*.mjs            Worker runtime, routing, lookup and browser checks
 .github/
   workflows/                 CI, dependency review, and Scorecard (no deployment)
   dependabot.yml             npm and action update PRs

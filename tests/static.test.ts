@@ -33,6 +33,8 @@ describe("deployment and static security contracts", () => {
       name: "ip-lukasberan",
       main: "./src/index.ts",
       compatibility_date: "2026-11-03",
+      compatibility_flags: expect.arrayContaining(["enable_request_signal"]),
+      workers_dev: false, preview_urls: false, logpush: false, send_metrics: false,
       routes: [{ pattern: "ip.lukasberan.cz", custom_domain: true }],
       assets: { directory: "./public", run_worker_first: ["/api", "/api/*"], not_found_handling: "404-page" },
       observability: {
@@ -40,6 +42,7 @@ describe("deployment and static security contracts", () => {
       },
     });
     if (!isRecord(config)) throw new Error("Wrangler configuration must be an object.");
+    expect(JSON.stringify(config)).not.toContain("IPINFO_TOKEN");
     for (const binding of ["account_id", "kv_namespaces", "d1_databases", "r2_buckets", "durable_objects"]) {
       expect(config).not.toHaveProperty(binding);
     }
@@ -53,7 +56,9 @@ describe("deployment and static security contracts", () => {
     expect(headers).toContain("X-Frame-Options: DENY");
     expect(headers).toContain("X-Content-Type-Options: nosniff");
     expect(headers).toContain("Referrer-Policy: no-referrer");
-    expect(headers).toContain("Permissions-Policy:");
+    expect(headers).toContain("clipboard-read=()");
+    expect(headers).toContain("clipboard-write=(self)");
+    expect(headers).toContain("Strict-Transport-Security: max-age=31536000");
   });
 
   it("has an English static shell without inline scripts, unsafe DOM writes, or persistent browser storage", () => {

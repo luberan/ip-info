@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import worker, * as entry from "../src/index";
-import { MAX_REQUEST_BYTES, REQUEST_BODY_TIMEOUT_MS } from "../src/lib/http";
+import { MAX_REQUEST_BYTES, REQUEST_BODY_TIMEOUT_MS, UPSTREAM_TIMEOUT_MS } from "../src/lib/http";
 import { ptrName } from "../src/lib/ip";
 import { dnsResponse, ipinfoResponse, IPV4, IPV6 } from "./fixtures";
 
@@ -162,6 +162,66 @@ describe("POST /api/lookup", () => {
     expect(body).not.toContain("IPINFO_TOKEN");
   });
 
+  it("accepts sparse IPinfo records without attributing unsupported fields to the provider", async () => {
+    fetchMock.mockImplementation(async (input) => new URL(String(input)).origin === "https://api.ipinfo.io"
+      ? Response.json({ ip: IPV4, country_code: "CZ", bogon: false })
+      : upstreamResponse(input));
+    const request = withCf(lookupRequest({ ipv4: IPV4 }, { "CF-Connecting-IP": IPV4 }), { asn: 12345 });
+    const response = await worker.fetch(request, { IPINFO_TOKEN: "test-token" });
+    expect(await response.json()).toMatchObject({
+      ipv4: { network: { status: "ok", source: "ipinfo", data: {
+        asn: null, organization: null, domain: null, countryCode: "CZ",
+        country: null, continentCode: null, continent: null,
+      } } },
+    });
+  });
+
+  it("uses only matching fallback data on timeout and preserves completed DNS results", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockImplementation((input, init) => {
+        if (new URL(String(input)).origin !== "https://api.ipinfo.io") return Promise.resolve(upstreamResponse(input));
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+        });
+      });
+      const request = withCf(lookupRequest({ ipv4: IPV4, ipv6: IPV6 }, { "CF-Connecting-IP": IPV4 }), { asn: 12345 });
+      const pending = worker.fetch(request, { IPINFO_TOKEN: "test-token" });
+      await vi.advanceTimersByTimeAsync(UPSTREAM_TIMEOUT_MS);
+      const response = await pending;
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        ipv4: {
+          network: { status: "fallback", source: "cloudflare", reason: "timeout", data: { asn: "AS12345" } },
+          reverseDns: { status: "ok" },
+        },
+        ipv6: { network: { status: "error", reason: "timeout", data: null }, reverseDns: { status: "ok" } },
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["network", "DNS"])("isolates unexpected %s exceptions and logs no sensitive input", async (service) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    fetchMock.mockImplementation(async (input) => {
+      const network = new URL(String(input)).hostname === "api.ipinfo.io";
+      if (network === (service === "network")) throw new Error("sensitive provider details");
+      return upstreamResponse(input);
+    });
+    const response = await worker.fetch(lookupRequest({ ipv4: IPV4 }), { IPINFO_TOKEN: "secret-test-token" });
+    const content = await response.text();
+    expect(response.status).toBe(200);
+    expect(content).not.toMatch(/sensitive provider details|secret-test-token/);
+    const failure = { status: "error", reason: "internal_error" };
+    expect(JSON.parse(content).ipv4).toMatchObject({
+      network: service === "network" ? failure : { status: "ok" },
+      reverseDns: service === "DNS" ? failure : { status: "ok" },
+    });
+    expect(log).toHaveBeenCalledExactlyOnceWith(`Unexpected ${service} lookup failure.`);
+  });
+
   it("uses Cloudflare network metadata only for the directly observed address", async () => {
     const request = withCf(lookupRequest({ ipv4: IPV4, ipv6: IPV6 }, { "CF-Connecting-IP": IPV4 }), {
       asn: 12345, asOrganization: "Observed network", country: "CZ",
@@ -250,6 +310,7 @@ describe("POST /api/lookup", () => {
     { ipv4: "127.0.0.1" }, { ipv4: "100.64.0.1" }, { ipv4: "01.2.3.4" },
     { ipv4: IPV6 }, { ipv6: IPV4 }, { ipv6: "2001:db8::1" }, { ipv6: "::ffff:8.8.8.8" },
     { ipv4: IPV4, url: "https://untrusted.example/" }, { ipv4: IPV4, extra: IPV6 },
+    { ipv4: IPV4, ipv6: "::1" }, { ipv4: "192.168.0.1", ipv6: IPV6 },
   ])("rejects an invalid request body %j before making any subrequests", async (body) => {
     const response = await worker.fetch(lookupRequest(body), { IPINFO_TOKEN: "test-token" });
     expect(response.status).toBe(400);

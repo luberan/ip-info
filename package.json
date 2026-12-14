@@ -17,6 +17,8 @@
     "build:assets": "esbuild src/client/app.ts --bundle --format=esm --target=es2022 --minify --outfile=public/app.js",
     "typecheck": "tsc --noEmit && tsc --noEmit --project tsconfig.client.json",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:browser": "npm run test:smoke -- --browser",
     "test:smoke": "npm run build && node scripts/smoke.mjs && node scripts/smoke-lookup.mjs",
     "build": "npm run typecheck && wrangler deploy --dry-run --outdir .wrangler/build",
     "deploy": "wrangler deploy"
@@ -28,8 +30,10 @@
     "@cloudflare/workers-types": "^5.20261209.1",
     "@types/jsdom": "^30.0.0",
     "@types/node": "^26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
     "esbuild": "^0.28.2",
     "jsdom": "^31.2.0",
+    "playwright-core": "^1.66.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
     "wrangler": "^4.173.1"

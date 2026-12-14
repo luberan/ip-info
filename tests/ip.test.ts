@@ -55,6 +55,24 @@ describe("strict IP parsing", () => {
     expect(parsePublicIp("2001:4860::1", "ipv4")).toBeNull();
   });
 
+  it.each([
+    ["100.63.255.255", "100.64.0.0", "100.127.255.255", "100.128.0.0"],
+    ["172.15.255.255", "172.16.0.0", "172.31.255.255", "172.32.0.0"],
+    ["198.17.255.255", "198.18.0.0", "198.19.255.255", "198.20.0.0"],
+    ["2001:db7:ffff:ffff:ffff:ffff:ffff:ffff", "2001:db8::", "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff", "2001:db9::"],
+    ["3ffe:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "3fff::", "3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff", "3fff:1000::"],
+  ])("excludes exactly the special range between %s and its next public neighbor", (before, start, end, after) => {
+    expect(parsePublicIp(before)?.value).toBe(before);
+    expect(parseIp(start)?.isPublic).toBe(false);
+    expect(parseIp(end)?.isPublic).toBe(false);
+    expect(parsePublicIp(after)?.value).toBe(after);
+  });
+
+  it("uses the first longest run for IPv6 compression and preserves a single zero", () => {
+    expect(parseIp("2606:0:0:1:0:0:2:0")?.value).toBe("2606::1:0:0:2:0");
+    expect(parseIp("2606:1:2:3:4:5::7")?.value).toBe("2606:1:2:3:4:5:0:7");
+  });
+
   it("identifies Cloudflare Class E Pseudo IPv4 addresses", () => {
     const pseudo = parseIp("240.1.2.3");
     const normal = parseIp("8.8.8.8");

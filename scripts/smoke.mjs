@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { request } from "node:http";
 import { text } from "node:stream/consumers";
+import { mock } from "node:test";
 import { createTestHarness } from "wrangler";
 
 // Keep Miniflare from downloading or caching the developer's connection metadata.
@@ -58,6 +59,9 @@ const checks = [
 /** @type {ReturnType<typeof setTimeout> | undefined} */
 let timer;
 
+// No request in this suite should trigger enrichment, even if validation regresses.
+const outbound = mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
+
 try {
   const { url } = await Promise.race([
     server.listen(),
@@ -89,11 +93,15 @@ try {
     assert.equal(response.headers["x-content-type-options"], "nosniff", `${label}: missing nosniff`);
     assert.equal(response.headers["referrer-policy"], "no-referrer", `${label}: missing referrer policy`);
     assert.equal(response.headers["x-frame-options"], "DENY", `${label}: missing frame protection`);
+    assert.equal(response.headers["strict-transport-security"], "max-age=31536000");
+    assert.equal(response.headers["set-cookie"], undefined);
     const csp = response.headers["content-security-policy"];
     assert.ok(typeof csp === "string", `${label}: missing CSP`);
     assert.match(csp, /(?:^|;)\s*frame-ancestors 'none'(?:\s*;|$)/, `${label}: incorrect frame-ancestors policy`);
 
     if (check.api) {
+      assert.equal(response.headers["access-control-allow-origin"], undefined);
+      if (check.status === 405) assert.equal(response.headers.allow, check.path === "/api/lookup" ? "POST" : "GET");
       assert.equal(response.headers["cross-origin-resource-policy"], "same-origin");
       for (const name of ["Cache-Control", "CDN-Cache-Control", "Cloudflare-CDN-Cache-Control"]) {
         assert.equal(response.headers[name.toLowerCase()], "no-store", `${label}: missing ${name}`);
@@ -110,8 +118,9 @@ try {
     }
     console.log(`PASS ${label} (${check.status})`);
   }
+  assert.equal(outbound.mock.callCount(), 0, "Unexpected Worker subrequest");
   console.log(`Workers runtime smoke test passed (${checks.length} requests; no external API calls).`);
 } finally {
   clearTimeout(timer);
-  await server.close();
+  await server.close().finally(() => outbound.mock.restore());
 }

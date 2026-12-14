@@ -12,6 +12,7 @@ const ipifyUrls = {
   ipv6: "https://api6.ipify.org?format=json",
 };
 const ipifyRequests = new Set(Object.values(ipifyUrls));
+const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
 
 function text(id: string): string | null {
   return document.getElementById(id)?.textContent ?? null;
@@ -59,6 +60,15 @@ beforeEach(() => {
   fetchMock.mockReset();
   fetchMock.mockImplementation(defaultFetch);
   vi.stubGlobal("fetch", fetchMock);
+  // Each test imports a fresh app module into the same jsdom window.
+  const listeners = vi.spyOn(window, "addEventListener");
+  return () => {
+    for (const [type, handler, options] of listeners.mock.calls) {
+      if (type === "pagehide" || type === "pageshow") window.removeEventListener(type, handler, options);
+    }
+    if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  };
 });
 
 afterEach(() => { vi.useRealTimers(); });
@@ -232,6 +242,56 @@ describe("independent browser detection and rendering", () => {
     expect(text("connection-ip")).toBe("127.0.0.1");
     expect(text("ipv4-address")).toBe("—");
     expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/lookup")).toBe(false);
+  });
+
+  it("shows a pseudo address only in technical details when the original IPv6 is unavailable", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input) === "/api/connection") return Response.json({
+        ...connection(null), pseudoIpv4: "240.1.2.3", reason: "pseudo_ipv4_without_ipv6",
+      });
+      return Response.json({}, { status: 503 });
+    });
+    const app = await import("../src/client/app");
+    await app.initialLoad;
+    expect(text("connection-pseudo")).toBe("240.1.2.3");
+    expect(text("connection-source")).toContain("actual IPv6 address is unavailable");
+    expect(text("refresh-status")).toContain("Could not detect any addresses");
+    expect(document.querySelector("[data-copy-value]")).toBeNull();
+    expect(fetchMock.mock.calls.some(([url]) => url === "/api/lookup")).toBe(false);
+  });
+
+  it("uses the observed IPv6 fallback when Cloudflare overwrites the address", async () => {
+    fetchMock.mockImplementation((input, init) => {
+      if (String(input) === "/api/connection") return Promise.resolve(Response.json({
+        ...connection(IPV6, { city: "Prague", region: "Prague", country: "CZ" }),
+        ipSource: "cf-connecting-ipv6", pseudoIpv4: "240.1.2.3",
+      }));
+      if (ipifyRequests.has(String(input))) return Promise.resolve(Response.json({}, { status: 503 }));
+      return defaultFetch(input, init);
+    });
+    const app = await import("../src/client/app");
+    await app.initialLoad;
+    expect(text("connection-location")).toBe("Prague · Czechia (CZ)");
+    expect(text("ipv6-address")).toBe(IPV6);
+    expect(text("ipv4-address")).toBe("—");
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/lookup").map(([, init]) => init?.body))
+      .toEqual([JSON.stringify({ ipv6: IPV6 })]);
+  });
+
+  it.each([
+    null, { ...connection(), metadata: null }, connection(IPV4, { asn: -1 }),
+    connection(IPV4, { city: "Hidden\u202Etext" }), { ...connection(), ipSource: "x-forwarded-for" },
+    { ...connection(), family: "ipv6" }, { ...connection(), pseudoIpv4: "240.1.2.3" },
+    { ...connection(IPV6), ipSource: "cf-connecting-ipv6" },
+  ])("rejects inconsistent connection metadata without affecting detection (%#)", async (invalid) => {
+    fetchMock.mockImplementation((input, init) => String(input) === "/api/connection"
+      ? Promise.resolve(Response.json(invalid)) : defaultFetch(input, init));
+    const app = await import("../src/client/app");
+    await app.initialLoad;
+    expect(text("connection-source")).toContain("failed");
+    expect(button("connection-ip").hidden).toBe(true);
+    expect(text("ipv4-address")).toBe(IPV4);
+    expect(text("ipv6-address")).toBe(IPV6);
   });
 
   it.each([{ ip: "127.0.0.1" }, { ip: IPV6 }, { ip: "01.2.3.4" }, { ip: 123 }, {}])(
@@ -416,6 +476,18 @@ describe("independent browser detection and rendering", () => {
     expect(text("ipv6-organization")).toBe("Unavailable");
     expect(text("ipv6-dns")).toBe("DNS lookup failed");
     expect(text("ipv4-organization")).toBe("IPv4 network");
+  });
+
+  it("discards an unexpected second family in a single-address response", async () => {
+    const extra = { ipv4: lookupResponse(IPV4).ipv4, ipv6: lookupResponse(IPV6).ipv6 };
+    fetchMock.mockImplementation((input, init) => String(input) === "/api/lookup"
+      ? Promise.resolve(Response.json(extra)) : defaultFetch(input, init));
+    const app = await import("../src/client/app");
+    await app.initialLoad;
+    expect(text("ipv4-organization")).toBe("Cloudflare network");
+    expect(text("ipv6-organization")).toBe("Unavailable");
+    expect(text("ipv6-dns")).toBe("DNS lookup failed");
+    expect(button("ipv4-dns").hidden).toBe(true);
   });
 
   it("rejects all-null network data even if an unrecognized extra field is present", async () => {
