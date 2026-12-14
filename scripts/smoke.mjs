@@ -3,6 +3,9 @@ import { request } from "node:http";
 import { text } from "node:stream/consumers";
 import { createTestHarness } from "wrangler";
 
+// Keep Miniflare from downloading or caching the developer's connection metadata.
+process.env.CLOUDFLARE_CF_FETCH_ENABLED = "false";
+
 const server = createTestHarness({
   workers: [{
     configPath: new URL("../wrangler.jsonc", import.meta.url),
@@ -25,6 +28,10 @@ const checks = [
   { path: "/api/connection", status: 200, api: true, mime: /^application\/json/, navigate: true },
   { path: "/api/connection", method: "POST", status: 405, api: true, mime: /^application\/json/, error: "method_not_allowed" },
   { path: "/api/lookup", status: 405, api: true, mime: /^application\/json/, error: "method_not_allowed" },
+  {
+    path: "/api/lookup", method: "POST", status: 400, api: true, mime: /^application\/json/,
+    contentType: "application/json", body: '{"ipv4":"1.1.1.1","ipv4":"8.8.8.8"}', error: "invalid_body",
+  },
   {
     path: "/api/lookup", method: "POST", status: 400, api: true, mime: /^application\/json/,
     contentType: "application/json", body: '{"ipv4":"127.0.0.1"}', error: "invalid_ip",
@@ -87,6 +94,7 @@ try {
     assert.match(csp, /(?:^|;)\s*frame-ancestors 'none'(?:\s*;|$)/, `${label}: incorrect frame-ancestors policy`);
 
     if (check.api) {
+      assert.equal(response.headers["cross-origin-resource-policy"], "same-origin");
       for (const name of ["Cache-Control", "CDN-Cache-Control", "Cloudflare-CDN-Cache-Control"]) {
         assert.equal(response.headers[name.toLowerCase()], "no-store", `${label}: missing ${name}`);
       }

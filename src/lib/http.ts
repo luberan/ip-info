@@ -13,7 +13,7 @@ export class UpstreamError extends Error {
 }
 
 export class BodyError extends Error {
-  constructor(public readonly code: "body_too_large" | "invalid_encoding") {
+  constructor(public readonly code: "body_too_large" | "invalid_encoding" | "invalid_content_length") {
     super(code);
     this.name = "BodyError";
   }
@@ -27,14 +27,19 @@ export async function readTextLimited(
   body: ReadableStream<Uint8Array> | null,
   maxBytes: number,
   signal?: AbortSignal,
+  expectedBytes: number | null = null,
 ): Promise<string> {
   signal?.throwIfAborted();
-  if (!body) return "";
+  if (!body) {
+    if (expectedBytes) throw new BodyError("invalid_content_length");
+    return "";
+  }
   const reader = body.getReader();
   // Canceling settles pending reads immediately. The source's cleanup can take longer.
   const cancel = () => { void reader.cancel().catch(() => {}); };
   signal?.addEventListener("abort", cancel, { once: true });
-  const chunks: Uint8Array[] = [];
+  // Copy as we read so that small views cannot retain large backing buffers.
+  const bytes = new Uint8Array(maxBytes);
   let total = 0;
   try {
     for (;;) {
@@ -42,9 +47,9 @@ export async function readTextLimited(
       signal?.throwIfAborted();
       if (chunk.done) break;
       if (chunk.value.byteLength === 0) continue;
+      if (total + chunk.value.byteLength > maxBytes) throw new BodyError("body_too_large");
+      bytes.set(chunk.value, total);
       total += chunk.value.byteLength;
-      if (total > maxBytes) throw new BodyError("body_too_large");
-      chunks.push(chunk.value);
     }
   } catch (error) {
     cancel();
@@ -53,14 +58,9 @@ export async function readTextLimited(
     signal?.removeEventListener("abort", cancel);
     reader.releaseLock();
   }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
+  if (expectedBytes !== null && total !== expectedBytes) throw new BodyError("invalid_content_length");
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, total));
   } catch (error) {
     if (error instanceof TypeError) throw new BodyError("invalid_encoding");
     throw error;
@@ -88,8 +88,8 @@ export async function fetchJson(
     const length = response.headers.get("Content-Length");
     const type = mediaType(response.headers.get("Content-Type"));
     const isJson = type === "application/json" || type === "application/dns-json";
-    const oversized = length !== null && /^\d+$/.test(length) && Number(length) > MAX_UPSTREAM_BYTES;
-    if (!response.ok || !isJson || oversized) {
+    const invalidLength = length !== null && (!/^\d+$/.test(length) || Number(length) > MAX_UPSTREAM_BYTES);
+    if (response.status !== 200 || !isJson || invalidLength || controller.signal.aborted) {
       void response.body?.cancel().catch(() => {});
       throw new UpstreamError(response.ok ? "invalid_response" : "http_error");
     }

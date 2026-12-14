@@ -36,6 +36,19 @@ describe("bounded JSON transport", () => {
     await expect(readTextLimited(body, 1024)).rejects.toMatchObject({ code: "invalid_encoding" });
   });
 
+  it("copies each chunk before the stream reuses the underlying memory", async () => {
+    const bytes = new Uint8Array(1);
+    let remaining = 2;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (!remaining) return controller.close();
+        bytes[0] = 48 + remaining--;
+        controller.enqueue(bytes);
+      },
+    }, { highWaterMark: 0 });
+    expect(await readTextLimited(stream, 2)).toBe("21");
+  });
+
   it("releases the reader and reports the byte limit even if source cleanup stalls", async () => {
     const cancel = vi.fn(() => new Promise<void>(() => {}));
     const stream = new ReadableStream<Uint8Array>({
@@ -77,6 +90,9 @@ describe("bounded JSON transport", () => {
 
   it.each([
     [Response.json({}, { status: 503 }), "http_error"],
+    [Response.json({}, { status: 206 }), "invalid_response"],
+    [Response.json({}, { status: 202 }), "invalid_response"],
+    [Response.json({}, { headers: { "Content-Length": "broken" } }), "invalid_response"],
     [new Response("{}", { headers: { "Content-Type": "text/html" } }), "invalid_response"],
     [new Response("{", { headers: { "Content-Type": "application/json" } }), "invalid_response"],
     [new Response("x".repeat(MAX_UPSTREAM_BYTES + 1), { headers: { "Content-Type": "application/json" } }), "invalid_response"],

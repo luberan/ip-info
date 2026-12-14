@@ -37,8 +37,10 @@ IPv6 may use different networks or VPN exits.
 Cloudflare metadata is attached only to the address observed on that particular
 API request. In Pseudo IPv4 Overwrite Headers mode the Worker recovers the IPv6
 address from `CF-Connecting-IPv6`. In Add Header mode it keeps the native IPv6
-address and shows a valid `CF-Pseudo-IPv4` in the technical details. If the page
-script is unavailable, a link opens the connection API directly.
+address and shows a valid `CF-Pseudo-IPv4` in the technical details. When two
+observations of the same IP disagree on the ASN or organization, the page keeps
+the lookup's network fields together. If the page script is unavailable, a link
+opens the connection API directly.
 
 The shared `ipaddr.js` parser is bundled into the browser JavaScript using esbuild.
 The frontend uses no framework, CDN scripts, external fonts, or runtime build
@@ -97,7 +99,8 @@ Tests cover strict address parsing and special-purpose ranges, compressed and
 embedded IPv6 PTR names, request limits, methods/origins, missing metadata/token,
 partial failures, timeouts (including stalled bodies), no-store headers, browser
 concurrency, fallback association, safe DOM rendering, stale refresh cancellation,
-and clipboard errors. Browser tests use jsdom; production has no jsdom dependency.
+history restoration, and clipboard errors. Browser tests use jsdom. Production
+has no jsdom dependency.
 
 `npm run test:smoke` runs `npm run build` once. This type-checks the Worker and
 browser code, bundles the browser assets, and builds the Worker in `.wrangler/build`
@@ -209,7 +212,9 @@ Use `Content-Type: application/json` and at least one of:
 { "ipv4": "8.8.8.8", "ipv6": "2001:4860:4860::8888" }
 ```
 
-Only these two optional string fields are allowed, with at most one IP per family.
+Only the two string fields shown above are accepted. Each may occur only once,
+including when a key uses JSON escapes.
+If present, `Content-Length` must match the actual byte count.
 Bodies are limited to **1,024 actual bytes**, including chunked bodies, and must
 arrive within five seconds. The endpoint accepts uncompressed JSON. Addresses
 must be canonicalizable global unicast. Private, loopback, link-local, shared/CGNAT,
@@ -251,7 +256,9 @@ Values above are examples. Network statuses are `ok` (IPinfo), `fallback`
 `error`. Unavailable/error data is `null`; fallback data has no unsupported
 IPinfo fields. DNS statuses are `ok`, `none` (NXDOMAIN/no PTR), or `error`.
 Failure reasons include `missing_token`, `timeout`, `http_error`, `network_error`,
-`invalid_response`, `dns_error`, and `internal_error`.
+`invalid_response`, `dns_error`, `aborted`, and `internal_error`. A contradictory
+DNS response (for example, NXDOMAIN with a PTR answer) returns a DNS error
+with reason `invalid_response`.
 
 Accepted lookups return 200 even when enrichment partially fails; the explicit
 per-service status explains the failure and preserves the other results. Invalid
@@ -338,7 +345,9 @@ You can then connect that existing Worker to Builds as described above.
 The English privacy notice explains the browser's ipify requests, the Worker's
 IPinfo enrichment, Cloudflare DNS queries, and providers' possible processing of
 connection information. The application stores no visitor data in a database or
-persistent browser storage and does not log IP addresses. Unexpected failures
+persistent browser storage and does not log IP addresses. Before the browser
+caches a page for history navigation, the page clears displayed results and copy
+values. Restoring it starts a fresh check. Unexpected failures
 have generic diagnostics with no request, token, or upstream payload logging.
 
 Wrangler disables Workers Logs, invocation logs, tracing, and Logpush. This does

@@ -15,7 +15,10 @@ function ownerName(value: unknown): string {
 }
 
 function parseAnswer(data: unknown, question: string): DnsResult {
-  if (!isRecord(data) || !Number.isInteger(data.Status) || (data.TC !== undefined && data.TC !== false)) {
+  if (
+    !isRecord(data) || typeof data.Status !== "number" || !Number.isInteger(data.Status) ||
+    data.Status < 0 || data.Status > 4095 || (data.TC !== undefined && data.TC !== false)
+  ) {
     throw new UpstreamError("invalid_response");
   }
   if (data.Question !== undefined) {
@@ -27,15 +30,18 @@ function parseAnswer(data: unknown, question: string): DnsResult {
       throw new UpstreamError("invalid_response");
     }
   }
-  if (data.Status === 3) return { status: "none", names: [], reason: null };
-  if (data.Status !== 0) throw new UpstreamError("dns_error");
+  // NXDOMAIN can include a CNAME chain, but never a successful PTR answer.
+  if (data.Status !== 0 && data.Status !== 3) throw new UpstreamError("dns_error");
   if (data.Answer === undefined) return { status: "none", names: [], reason: null };
   if (!Array.isArray(data.Answer) || data.Answer.length > 64) throw new UpstreamError("invalid_response");
 
   const aliases = new Map<string, string>();
   const pointers = new Map<string, Set<string>>();
   for (const answer of data.Answer) {
-    if (!isRecord(answer) || !Number.isInteger(answer.type)) throw new UpstreamError("invalid_response");
+    if (
+      !isRecord(answer) || typeof answer.type !== "number" || !Number.isInteger(answer.type) ||
+      answer.type < 1 || answer.type >= 65535
+    ) throw new UpstreamError("invalid_response");
     if (answer.type !== 5 && answer.type !== 12) continue;
     const owner = ownerName(answer.name);
     if (answer.type === 5) {
@@ -43,7 +49,7 @@ function parseAnswer(data: unknown, question: string): DnsResult {
       if (aliases.has(owner) && aliases.get(owner) !== target) throw new UpstreamError("invalid_response");
       aliases.set(owner, target);
     } else {
-      if (!isDnsName(answer.data)) throw new UpstreamError("invalid_response");
+      if (data.Status === 3 || !isDnsName(answer.data)) throw new UpstreamError("invalid_response");
       const names = pointers.get(owner) ?? new Set<string>();
       names.add(answer.data.replace(/\.$/, "").toLowerCase());
       pointers.set(owner, names);
@@ -53,7 +59,7 @@ function parseAnswer(data: unknown, question: string): DnsResult {
   let owner = question;
   const visited = new Set<string>();
   for (let next = aliases.get(owner); next !== undefined; next = aliases.get(owner)) {
-    if (visited.has(owner)) throw new UpstreamError("invalid_response");
+    if (visited.has(owner) || pointers.has(owner)) throw new UpstreamError("invalid_response");
     visited.add(owner);
     owner = next;
   }

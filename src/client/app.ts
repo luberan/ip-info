@@ -45,8 +45,23 @@ function element(id: string): HTMLElement {
 const root = element("ip-app");
 const refreshButton = element("refresh-button");
 const copyButtons = [...document.querySelectorAll<HTMLButtonElement>("button[data-copy-target]")];
+const feedback = element("copy-feedback");
 let current: Run | null = null;
 let copyAttempt = 0;
+let feedbackTimer: number | undefined;
+
+function clearFeedback(): void {
+  window.clearTimeout(feedbackTimer);
+  feedback.textContent = "";
+  delete feedback.dataset.state;
+}
+
+function announceCopy(button: HTMLButtonElement, state: "error" | "success", message: string): void {
+  feedback.dataset.state = state;
+  feedback.dataset.edge = button.getBoundingClientRect().top > window.innerHeight / 2 ? "top" : "bottom";
+  feedback.textContent = message;
+  feedbackTimer = window.setTimeout(clearFeedback, state === "error" ? 8_000 : 4_000);
+}
 
 function setValue(id: string, value: string | null, loading = false, copy = false): void {
   const target = element(id);
@@ -81,14 +96,19 @@ function isCurrent(run: Run): boolean {
 function renderCard(run: Run, card: CardState): void {
   const family = card.family;
   const label = family === "ipv4" ? "IPv4" : "IPv6";
-  const detecting = card.detection === "loading";
+  const waitingForFallback = card.detection === "failed" && run.connectionLoading;
+  const detecting = card.detection === "loading" || waitingForFallback;
   const loading = detecting || card.enrichmentPending;
   element(`${family}-card`).setAttribute("aria-busy", String(loading));
   setValue(`${family}-address`, card.ip ?? "—", detecting, card.ip !== null);
   if (detecting) element(`${family}-address`).textContent = "Detecting address…";
   const status = element(`${family}-status`);
   status.dataset.state = card.detection;
-  if (detecting) {
+  if (waitingForFallback) {
+    status.dataset.state = "loading";
+    status.textContent = "Checking the Cloudflare connection";
+    element(`${family}-note`).textContent = `The independent ${label} check failed. Waiting for the observed address.`;
+  } else if (detecting) {
     status.textContent = `Checking ${label}`;
     element(`${family}-note`).textContent = `Independent check via ${family === "ipv4" ? "api.ipify.org" : "api6.ipify.org"}.`;
   } else if (card.detection === "success") {
@@ -99,10 +119,11 @@ function renderCard(run: Run, card: CardState): void {
     element(`${family}-note`).textContent = `${label} could not be verified via ipify. This address was observed directly by Cloudflare.`;
   } else {
     status.textContent = `${label} could not be verified`;
-    element(`${family}-note`).textContent =
-      card.failure === "timeout"
-        ? `The check did not respond within 5 seconds. This does not prove that ${label} is disabled.`
-        : `A network error or service blocker may have interrupted the check. This does not prove that ${label} is disabled.`;
+    const explanation =
+      card.failure === "timeout" ? "The check did not respond within 5 seconds." :
+      card.failure === "invalid_response" ? `ipify did not return a valid public ${label} address.` :
+      "A network error or service blocker may have interrupted the check.";
+    element(`${family}-note`).textContent = `${explanation} This does not prove that ${label} is disabled.`;
   }
   let data = card.network?.data ?? null;
   let source = card.network?.source ?? null;
@@ -127,13 +148,17 @@ function renderCard(run: Run, card: CardState): void {
     card.dns?.status === "none" ? "No PTR record found" :
     card.dns?.status === "error" ? "DNS lookup failed" : null;
   setValue(`${family}-dns`, dnsValue, loading, card.dns?.status === "ok");
+  const networkSource =
+    source === "cloudflare" ? "Network data from Cloudflare for this address." :
+    card.network?.status === "ok" ? "Network data from IPinfo Lite." :
+    card.network?.reason === "missing_token" ? "IPinfo is not configured for this installation." :
+    "Network data is currently unavailable.";
+  const dnsSource = card.dns?.status === "error" ? "Reverse DNS is unavailable." : "DNS: Cloudflare.";
   element(`${family}-source`).textContent =
+    waitingForFallback ? "Waiting for connection data…" :
     loading ? "Loading network data and DNS…" :
     card.ip === null ? "Network data and DNS are unavailable without a detected address." :
-    source === "cloudflare" ? "Network data: Cloudflare for this address; IPinfo is currently unavailable. DNS: Cloudflare." :
-    card.network?.status === "ok" ? "Network data: IPinfo Lite · DNS: Cloudflare" :
-    card.network?.reason === "missing_token" ? "IPinfo is not configured for this installation. DNS: Cloudflare." :
-    "Network data is currently unavailable. DNS: Cloudflare.";
+    `${networkSource} ${dnsSource}`;
 }
 
 function renderConnection(run: Run): void {
@@ -218,7 +243,7 @@ async function loadConnection(run: Run): Promise<void> {
   run.connectionLoading = false;
   renderConnection(run);
   for (const card of Object.values(run.cards)) renderCard(run, card);
-  await Promise.allSettled(Object.values(run.cards).map((card) => connectionFallback(run, card)));
+  await Promise.all(Object.values(run.cards).map((card) => connectionFallback(run, card)));
 }
 
 async function detect(run: Run, card: CardState): Promise<void> {
@@ -236,21 +261,21 @@ async function detect(run: Run, card: CardState): Promise<void> {
     if (!ip) throw new UpstreamError("invalid_response");
     card.ip = ip.value;
     card.detection = "success";
-    await enrich(run, card);
   } catch (error) {
     if (!isCurrent(run)) return;
     card.failure = failureReason(error);
     card.detection = "failed";
     renderCard(run, card);
-    await connectionFallback(run, card);
+    return connectionFallback(run, card);
   }
+  await enrich(run, card);
 }
 
 function newCard(family: AddressFamily): CardState {
   return { family, ip: null, detection: "loading", failure: null, network: null, dns: null, enrichmentPending: false };
 }
 
-export async function refresh(): Promise<void> {
+function resetPage(): Run {
   current?.controller.abort();
   const run: Run = {
     controller: new AbortController(),
@@ -263,9 +288,14 @@ export async function refresh(): Promise<void> {
   root.dataset.loading = "true";
   refreshButton.setAttribute("aria-busy", "true");
   element("refresh-status").textContent = "Checking your connection…";
-  element("copy-feedback").textContent = "";
+  clearFeedback();
   renderConnection(run);
   for (const card of Object.values(run.cards)) renderCard(run, card);
+  return run;
+}
+
+export async function refresh(): Promise<void> {
+  const run = resetPage();
   const results = await Promise.allSettled([
     loadConnection(run),
     detect(run, run.cards.ipv4),
@@ -286,6 +316,14 @@ export async function refresh(): Promise<void> {
   }
 }
 
+// A restored document can outlive the network it was checked on.
+window.addEventListener("pagehide", (event) => {
+  if (event.persisted && root.isConnected) resetPage();
+});
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted && root.isConnected) void refresh();
+});
+
 refreshButton.addEventListener("click", () => { void refresh(); });
 for (const button of copyButtons) {
   button.addEventListener("click", async () => {
@@ -293,21 +331,18 @@ for (const button of copyButtons) {
     const value = target ? element(target).dataset.copyValue : undefined;
     if (!value) return;
     const attempt = ++copyAttempt;
-    const feedback = element("copy-feedback");
-    if (!navigator.clipboard?.writeText) {
-      feedback.dataset.state = "error";
-      feedback.textContent = "Clipboard access is unavailable in this browser. Select and copy the value manually.";
-      return;
-    }
+    clearFeedback();
     try {
+      if (!navigator.clipboard?.writeText) {
+        announceCopy(button, "error", "Clipboard access is unavailable in this browser. Select and copy the value manually.");
+        return;
+      }
       await navigator.clipboard.writeText(value);
       if (attempt !== copyAttempt) return;
-      feedback.dataset.state = "success";
-      feedback.textContent = `${button.dataset.copyLabel ?? "Value"}: copied to clipboard.`;
+      announceCopy(button, "success", `${button.dataset.copyLabel ?? "Value"}: copied to clipboard.`);
     } catch {
       if (attempt !== copyAttempt) return;
-      feedback.dataset.state = "error";
-      feedback.textContent = "Could not copy the value. Check clipboard permissions or copy it manually.";
+      announceCopy(button, "error", "Could not copy the value. Check clipboard permissions or copy it manually.");
     }
   });
 }

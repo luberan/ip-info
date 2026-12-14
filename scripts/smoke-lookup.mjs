@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { mock } from "node:test";
 import { createTestHarness } from "wrangler";
 
+process.env.CLOUDFLARE_CF_FETCH_ENABLED = "false";
+
 const fixtures = {
   ipv4: { ip: "8.8.8.8", ptr: "8.8.8.8.in-addr.arpa", hostname: "v4.example.net", asn: "AS64500" },
   ipv6: {

@@ -187,6 +187,23 @@ describe("independent browser detection and rendering", () => {
     expect(fetchMock.mock.calls.filter(([url]) => String(url) === "/api/lookup")).toHaveLength(1);
   });
 
+  it("waits for a late Cloudflare fallback and enriches it only once", async () => {
+    const observed = deferred<Response>();
+    fetchMock.mockImplementation((input, init) => {
+      if (String(input) === "/api/connection") return observed.promise;
+      if (ipifyRequests.has(String(input))) return Promise.reject(new TypeError("Unavailable"));
+      return defaultFetch(input, init);
+    });
+    const app = await import("../src/client/app");
+    await vi.waitFor(() => expect(text("ipv4-status")).toContain("Checking the Cloudflare connection"));
+    expect(document.getElementById("ipv4-card")?.getAttribute("aria-busy")).toBe("true");
+    observed.resolve(Response.json(connection(IPV4)));
+    await app.initialLoad;
+    expect(text("ipv4-address")).toBe(IPV4);
+    expect(text("ipv6-address")).toBe("—");
+    expect(fetchMock.mock.calls.filter(([url]) => String(url) === "/api/lookup")).toHaveLength(1);
+  });
+
   it("displays an added Pseudo IPv4 only in technical details", async () => {
     fetchMock.mockImplementation((input, init) => {
       if (String(input) === "/api/connection") {
@@ -349,6 +366,43 @@ describe("independent browser detection and rendering", () => {
     expect(Reflect.get(window, "pwned")).toBeUndefined();
   });
 
+  it("does not associate a lookup ASN with a different observed network's name", async () => {
+    fetchMock.mockImplementation((input, init) => {
+      if (String(input) === "/api/lookup" && JSON.parse(String(init?.body)).ipv4) {
+        return Promise.resolve(Response.json(lookupResponse(IPV4, {
+          status: "fallback", source: "cloudflare", reason: "missing_token",
+          data: {
+            asn: "AS15169", organization: null, domain: null, country: null,
+            countryCode: null, continent: null, continentCode: null,
+          },
+        })));
+      }
+      return defaultFetch(input, init);
+    });
+    const app = await import("../src/client/app");
+    await app.initialLoad;
+    expect(text("ipv4-asn")).toBe("AS15169");
+    expect(text("ipv4-organization")).toBe("Unavailable");
+    expect(text("connection-asn")).toBe("AS12345");
+    expect(text("connection-organization")).toBe("Cloudflare network");
+  });
+
+  it("rejects unsupported Cloudflare fallback fields without losing valid DNS", async () => {
+    fetchMock.mockImplementation((input, init) => {
+      if (String(input) === "/api/lookup" && JSON.parse(String(init?.body)).ipv6) {
+        return Promise.resolve(Response.json(lookupResponse(IPV6, {
+          status: "fallback", source: "cloudflare", reason: "http_error", data: networkData(),
+        })));
+      }
+      return defaultFetch(input, init);
+    });
+    const app = await import("../src/client/app");
+    await app.initialLoad;
+    expect(text("ipv6-domain")).toBe("Unavailable");
+    expect(button("ipv6-domain").hidden).toBe(true);
+    expect(text("ipv6-dns")).toBe("resolver.example.net");
+  });
+
   it("discards network and PTR results for a different address of the same family", async () => {
     fetchMock.mockImplementation((input, init) => {
       if (String(input) === "/api/lookup" && JSON.parse(String(init?.body)).ipv6 === IPV6) {
@@ -426,9 +480,41 @@ describe("independent browser detection and rendering", () => {
     expect(text("ipv4-address")).toBe("9.9.9.9");
     expect(document.getElementById("refresh-button")?.getAttribute("aria-busy")).toBe("false");
   });
+
+  it("clears personal data before history caching and rechecks on restoration", async () => {
+    const app = await import("../src/client/app");
+    await app.initialLoad;
+    fetchMock.mockClear();
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false }));
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    expect(document.querySelector("[data-copy-value]")).toBeNull();
+    expect(document.body.textContent).not.toContain(IPV4);
+    expect(document.body.textContent).not.toContain("Cloudflare network");
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockImplementation((input, init) =>
+      String(input) === ipifyUrls.ipv4 ? Promise.resolve(Response.json({ ip: "9.9.9.9" })) : defaultFetch(input, init),
+    );
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    await vi.waitFor(() => expect(document.getElementById("ip-app")?.dataset.loading).toBe("false"));
+    expect(text("ipv4-address")).toBe("9.9.9.9");
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
 });
 
 describe("copy actions", () => {
+  it("expires feedback and handles browsers that throw when accessing the clipboard", async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true, get() { throw new DOMException("Denied", "SecurityError"); },
+    });
+    const app = await import("../src/client/app");
+    await app.initialLoad;
+    button("ipv4-address").click();
+    expect(text("copy-feedback")).toContain("Could not copy");
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(text("copy-feedback")).toBe("");
+  });
+
   it("keeps an old clipboard operation from announcing success after a refresh", async () => {
     const pending = deferred<void>();
     const writeText = vi.fn(() => pending.promise);

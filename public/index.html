@@ -179,10 +179,9 @@
           <p class="source-note" id="connection-source">Source: Cloudflare · /api/connection</p>
         </section>
 
-        <p class="copy-feedback" id="copy-feedback" role="status" aria-live="polite"></p>
         <details class="privacy-notice">
           <summary>Privacy and data sources</summary>
-          <p>The page processes public IP addresses and available technical connection details. Your browser contacts <a href="https://www.ipify.org/">ipify</a> directly to detect IPv4 and IPv6 independently. The Cloudflare Worker sends detected addresses to <a href="https://ipinfo.io/">IPinfo Lite</a> for ASN, network organization, and country information. Reverse DNS queries use Cloudflare DNS over HTTPS.</p>
+          <p>The page processes public IP addresses and available technical connection details. Your browser contacts <a href="https://www.ipify.org/">ipify</a> directly to detect IPv4 and IPv6 independently. When configured, the Cloudflare Worker sends detected addresses to <a href="https://ipinfo.io/">IPinfo Lite</a> for ASN, network organization, and country information. Reverse DNS queries use Cloudflare DNS over HTTPS.</p>
           <p>The application has no accounts, cookies, analytics, or tracking scripts. It does not store addresses in its own database or application IP logs. Data is kept on the page only while it is open. Infrastructure providers Cloudflare, ipify, and IPinfo may process technical connection information under their own policies. Disabling Worker logging and tracing does not mean that infrastructure providers process no operational data.</p>
         </details>
       </main>
@@ -192,5 +191,6 @@
         <a class="repository-link" href="https://github.com/luberan/ip-info">GitHub source code <span aria-hidden="true">↗</span></a>
       </footer>
     </div>
+    <p class="copy-feedback" id="copy-feedback" role="status" aria-atomic="true"></p>
   </body>
 </html>

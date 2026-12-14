@@ -1,6 +1,6 @@
 import { isPseudoIpv4, parseIp } from "./ip";
 import type { ConnectionResponse } from "./types";
-import { isCountryCode, isText } from "./validation";
+import { isAsnNumber, isCountryCode, isText } from "./validation";
 
 function text(value: unknown): string | null {
   return isText(value) ? value : null;
@@ -20,10 +20,7 @@ export function getConnection(request: Request): ConnectionResponse {
     pseudoIpv4: overwritten ? primary.value : added && isPseudoIpv4(added) ? added.value : null,
     reason: ip ? null : overwritten ? "pseudo_ipv4_without_ipv6" : "client_ip_unavailable",
     metadata: {
-      asn:
-        typeof asn === "number" && Number.isInteger(asn) && asn > 0 && asn <= 4_294_967_295
-          ? asn
-          : null,
+      asn: isAsnNumber(asn) ? asn : null,
       asOrganization: text(cf?.asOrganization),
       country: isCountryCode(cf?.country) ? cf.country : null,
       region: text(cf?.region),

@@ -51,6 +51,7 @@ describe("Cloudflare DNS over HTTPS", () => {
 
   it.each([
     { Status: 3 }, { Status: 0 }, { Status: 0, Answer: [] },
+    { Status: 3, Answer: [{ name: ptrName(IPV4), type: 5, data: "missing.example." }] },
     { Status: 0, Answer: [{ name: ptrName(IPV4), type: 5, data: "alias.example.net." }] },
     { Status: 0, Answer: [{ name: "unrelated.example.", type: 12, data: "other.example." }] },
   ])("distinguishes absent PTR records from failures", async (response) => {
@@ -60,6 +61,14 @@ describe("Cloudflare DNS over HTTPS", () => {
 
   it.each([
     [{ Status: 2 }, "dns_error"],
+    [{ Status: -1 }, "invalid_response"],
+    [{ Status: 0, Answer: [{ type: 65536 }] }, "invalid_response"],
+    [{ Status: 3, Answer: "invalid" }, "invalid_response"],
+    [{ ...dnsResponse(ptrName(IPV4)), Status: 3 }, "invalid_response"],
+    [{ Status: 0, Answer: [
+      { name: ptrName(IPV4), type: 12, data: "resolver.example." },
+      { name: ptrName(IPV4), type: 5, data: "alias.example." },
+    ] }, "invalid_response"],
     [{ Status: "0" }, "invalid_response"],
     [{ Status: 0, TC: true }, "invalid_response"],
     [{ Status: 3, Question: [{ name: "other.example.", type: 12 }] }, "invalid_response"],

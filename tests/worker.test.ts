@@ -209,6 +209,8 @@ describe("POST /api/lookup", () => {
   it.each([
     { asn: "not-an-asn" }, { asn: "AS4294967296" }, { country_code: "CZE" },
     { as_domain: "https://untrusted.example/" }, { as_name: "" }, { ip: "1.1.1.1" },
+    { bogon: true }, { bogon: "true" }, { as_name: "Test\u202EAS123" },
+    { as_name: "Test\u0085network" }, { country: "Test\u2028country" }, { as_name: "\uD800" },
   ])("rejects malformed IPinfo data instead of inventing metadata", async (invalid) => {
     fetchMock.mockImplementation(async (input) => {
       const url = new URL(String(input));
@@ -263,6 +265,36 @@ describe("POST /api/lookup", () => {
     expect(await response.json()).toMatchObject({ error: { code: "invalid_json" } });
   });
 
+  it.each([
+    '{"ipv4":"1.1.1.1","ipv4":"8.8.8.8"}',
+    '{"ipv6":"::1","ipv\\u0036":"2001:4860::1"}',
+    '{"ipv4":{"ignored":"value"},"ipv4":"8.8.8.8"}',
+  ])("rejects ambiguous duplicate fields in %s", async (body) => {
+    const request = new Request("https://ip.lukasberan.cz/api/lookup", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body,
+    });
+    const response = await worker.fetch(request, {});
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "invalid_body" } });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("counts bytes before removing the UTF-8 BOM and accepts escaped field names", async () => {
+    const body = '\uFEFF{"ipv\\u0036":"2001:4860::1"}';
+    const request = new Request("https://ip.lukasberan.cz/api/lookup", {
+      method: "POST", body,
+      headers: { "Content-Type": "application/json", "Content-Length": String(new TextEncoder().encode(body).length) },
+    });
+    expect((await worker.fetch(request, {})).status).toBe(200);
+  });
+
+  it.each(["0", "1", "200"])("rejects a mismatched declared length of %s", async (length) => {
+    const response = await worker.fetch(lookupRequest({ ipv4: IPV4 }, { "Content-Length": length }), {});
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "invalid_content_length" } });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("accepts exactly 1024 body bytes and rejects 1025 even without Content-Length", async () => {
     const body = JSON.stringify({ ipv4: IPV4 });
     for (const size of [MAX_REQUEST_BYTES, MAX_REQUEST_BYTES + 1]) {
@@ -301,6 +333,21 @@ describe("POST /api/lookup", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("reports an interrupted upload without exposing the stream error", async () => {
+    const init = {
+      method: "POST", headers: { "Content-Type": "application/json" }, duplex: "half",
+      body: new ReadableStream<Uint8Array>({
+        start(controller) { controller.error(new Error("Transport details")); },
+      }),
+    };
+    const response = await worker.fetch(new Request("https://ip.lukasberan.cz/api/lookup", init), {});
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: { code: "incomplete_body", message: "The request body could not be read." },
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("cancels both enrichment services when the incoming request is aborted", async () => {
@@ -400,6 +447,8 @@ describe("API routing and response security", () => {
       expect(response.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
       expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
       expect(response.headers.get("X-Frame-Options")).toBe("DENY");
+      expect(response.headers.get("Cross-Origin-Resource-Policy")).toBe("same-origin");
+      expect(response.headers.get("Strict-Transport-Security")).toBe("max-age=31536000");
       expect(response.headers.has("Set-Cookie")).toBe(false);
     }
   });

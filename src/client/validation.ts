@@ -6,14 +6,9 @@ import type {
   ConnectionResponse,
   DnsResult,
   FailureReason,
-  NetworkData,
   NetworkResult,
 } from "../lib/types";
-import { isAsn, isCountryCode, isDnsName, isRecord, isText } from "../lib/validation";
-
-function nullableText(value: unknown): value is string | null {
-  return value === null || isText(value);
-}
+import { isAsnNumber, isCountryCode, isDnsName, isNetworkData, isRecord, nullableText } from "../lib/validation";
 
 function isReason(value: unknown): value is FailureReason {
   return [
@@ -22,31 +17,17 @@ function isReason(value: unknown): value is FailureReason {
   ].some((reason) => reason === value);
 }
 
-function isNetworkData(value: unknown): value is NetworkData {
-  return (
-    isRecord(value) &&
-    (value.asn === null || isAsn(value.asn)) &&
-    nullableText(value.organization) &&
-    (value.domain === null || isDnsName(value.domain)) &&
-    (value.countryCode === null || isCountryCode(value.countryCode)) &&
-    nullableText(value.country) &&
-    (value.continentCode === null ||
-      (typeof value.continentCode === "string" && /^(AF|AN|AS|EU|NA|OC|SA)$/.test(value.continentCode))) &&
-    nullableText(value.continent) &&
-    [
-      value.asn, value.organization, value.domain, value.countryCode,
-      value.country, value.continentCode, value.continent,
-    ].some((field) => field !== null)
-  );
-}
-
 function isNetworkResult(value: unknown): value is NetworkResult {
   if (!isRecord(value)) return false;
   if (value.status === "ok") {
     return value.source === "ipinfo" && value.reason === null && isNetworkData(value.data);
   }
   if (value.status === "fallback") {
-    return value.source === "cloudflare" && isReason(value.reason) && isNetworkData(value.data);
+    return (
+      value.source === "cloudflare" && isReason(value.reason) && isNetworkData(value.data) &&
+      value.data.domain === null && value.data.country === null &&
+      value.data.continentCode === null && value.data.continent === null
+    );
   }
   return (
     (value.status === "error" || value.status === "unavailable") &&
@@ -69,8 +50,7 @@ export function parseConnectionResponse(value: unknown): ConnectionResponse {
   if (!isRecord(value) || !isRecord(value.metadata)) throw new UpstreamError("invalid_response");
   const cf = value.metadata;
   const validMetadata =
-    (cf.asn === null ||
-      (typeof cf.asn === "number" && Number.isInteger(cf.asn) && cf.asn > 0 && cf.asn <= 4_294_967_295)) &&
+    (cf.asn === null || isAsnNumber(cf.asn)) &&
     nullableText(cf.asOrganization) &&
     (cf.country === null || isCountryCode(cf.country)) &&
     nullableText(cf.region) && nullableText(cf.city) && nullableText(cf.timezone) &&

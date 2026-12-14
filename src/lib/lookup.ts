@@ -10,37 +10,25 @@ import type {
   NetworkData,
   NetworkResult,
 } from "./types";
-import { isAsn, isCountryCode, isDnsName, isRecord, isText } from "./validation";
-
-function optionalText(data: Record<string, unknown>, key: string, maxLength?: number): string | null {
-  const value = data[key];
-  if (value === undefined || value === null) return null;
-  if (!isText(value, maxLength)) throw new UpstreamError("invalid_response");
-  return value;
-}
+import { isNetworkData, isRecord } from "./validation";
 
 function parseNetwork(value: unknown, ip: ParsedIp): NetworkData {
-  if (!isRecord(value) || parseIp(value.ip)?.value !== ip.value || value.bogon === true) {
-    throw new UpstreamError("invalid_response");
-  }
-  const data: NetworkData = {
-    asn: optionalText(value, "asn"),
-    organization: optionalText(value, "as_name"),
-    domain: optionalText(value, "as_domain", 254),
-    countryCode: optionalText(value, "country_code"),
-    country: optionalText(value, "country"),
-    continentCode: optionalText(value, "continent_code"),
-    continent: optionalText(value, "continent"),
-  };
   if (
-    (data.asn !== null && !isAsn(data.asn)) ||
-    (data.countryCode !== null && !isCountryCode(data.countryCode)) ||
-    (data.domain !== null && !isDnsName(data.domain)) ||
-    (data.continentCode !== null && !/^(AF|AN|AS|EU|NA|OC|SA)$/.test(data.continentCode)) ||
-    Object.values(data).every((field) => field === null)
+    !isRecord(value) || parseIp(value.ip)?.value !== ip.value ||
+    (value.bogon !== undefined && value.bogon !== false)
   ) {
     throw new UpstreamError("invalid_response");
   }
+  const data = {
+    asn: value.asn ?? null,
+    organization: value.as_name ?? null,
+    domain: value.as_domain ?? null,
+    countryCode: value.country_code ?? null,
+    country: value.country ?? null,
+    continentCode: value.continent_code ?? null,
+    continent: value.continent ?? null,
+  };
+  if (!isNetworkData(data)) throw new UpstreamError("invalid_response");
   return data;
 }
 
