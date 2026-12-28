@@ -75,12 +75,12 @@ function parseLookupBody(json: string): Partial<Record<AddressFamily, string>> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    const expectedMethod =
-      url.pathname === "/api/connection" ? "GET" : url.pathname === "/api/lookup" ? "POST" : null;
-    if (!expectedMethod) return errorResponse(new ApiError(404, "not_found", "Endpoint not found."));
-    if (request.method !== expectedMethod) {
-      return errorResponse(new ApiError(405, "method_not_allowed", `Use ${expectedMethod}.`), {
-        Allow: expectedMethod,
+    const methods =
+      url.pathname === "/api/connection" ? ["GET", "HEAD"] : url.pathname === "/api/lookup" ? ["POST"] : null;
+    if (!methods) return errorResponse(new ApiError(404, "not_found", "Endpoint not found."));
+    if (!methods.includes(request.method)) {
+      return errorResponse(new ApiError(405, "method_not_allowed", `Use ${methods.join(" or ")}.`), {
+        Allow: methods.join(", "),
       });
     }
     try {

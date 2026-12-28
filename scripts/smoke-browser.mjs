@@ -40,6 +40,14 @@ export async function checkBrowser(url, fixtures) {
       });
     });
 
+    // Cloudflare recognizes a visitor who passed its challenge by this cookie.
+    await page.context().addCookies([{ name: "cf_clearance", value: "local-smoke-test", url: url.origin }]);
+    /** @type {import("playwright-core").Request[]} */
+    const apiRequests = [];
+    page.on("requestfinished", (request) => {
+      if (request.url().startsWith(`${url.origin}/api/`)) apiRequests.push(request);
+    });
+
     await page.goto(url.href);
     const ready = page.locator('#ip-app[data-loading="false"]');
     await ready.waitFor();
@@ -47,6 +55,10 @@ export async function checkBrowser(url, fixtures) {
       assert.equal(await page.locator(`#${family}-address`).innerText(), expected.ip);
       assert.equal(await page.locator(`#${family}-asn`).innerText(), expected.asn);
       assert.equal(await page.locator(`#${family}-dns`).innerText(), expected.hostname);
+    }
+    assert.equal(apiRequests.length, 3);
+    for (const request of apiRequests) {
+      assert.match((await request.allHeaders()).cookie ?? "", /\bcf_clearance=local-smoke-test\b/, "Missing clearance cookie");
     }
     for (const width of [320, 768, 1440]) {
       await page.setViewportSize({ width, height: 720 });

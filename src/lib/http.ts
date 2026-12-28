@@ -67,6 +67,15 @@ export async function readTextLimited(
   }
 }
 
+// Browsers report a failed transfer as a TypeError, but workerd throws a plain Error.
+async function transfer<T>(operation: () => Promise<T>): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    throw new UpstreamError(error instanceof BodyError ? "invalid_response" : "network_error");
+  }
+}
+
 export async function fetchJson(
   url: string | URL,
   init: RequestInit = {},
@@ -84,7 +93,7 @@ export async function fetchJson(
   }, timeoutMs);
   try {
     // Workers reject redirect: "error"; manual 3xx responses are rejected below.
-    const response = await fetch(url, { ...init, signal: controller.signal, redirect: "manual" });
+    const response = await transfer(() => fetch(url, { ...init, signal: controller.signal, redirect: "manual" }));
     const length = response.headers.get("Content-Length");
     const type = mediaType(response.headers.get("Content-Type"));
     const isJson = type === "application/json" || type === "application/dns-json";
@@ -93,7 +102,7 @@ export async function fetchJson(
       void response.body?.cancel().catch(() => {});
       throw new UpstreamError(response.ok ? "invalid_response" : "http_error");
     }
-    const text = await readTextLimited(response.body, MAX_UPSTREAM_BYTES, controller.signal);
+    const text = await transfer(() => readTextLimited(response.body, MAX_UPSTREAM_BYTES, controller.signal));
     try {
       return JSON.parse(text);
     } catch (error) {
@@ -103,11 +112,6 @@ export async function fetchJson(
   } catch (error) {
     if (parent?.aborted) throw new UpstreamError("aborted");
     if (timedOut) throw new UpstreamError("timeout");
-    if (error instanceof UpstreamError) throw error;
-    if (error instanceof BodyError) throw new UpstreamError("invalid_response");
-    if (error instanceof TypeError || error instanceof DOMException) {
-      throw new UpstreamError("network_error");
-    }
     throw error;
   } finally {
     clearTimeout(timer);

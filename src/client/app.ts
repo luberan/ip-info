@@ -185,6 +185,8 @@ function renderConnection(run: Run): void {
     "Source: Cloudflare · /api/connection · this connection only";
 }
 
+// The first-party requests send same-origin cookies. Otherwise Cloudflare would challenge
+// them again even after the visitor has passed a challenge and received a clearance cookie.
 async function enrich(run: Run, card: CardState): Promise<void> {
   const ip = card.ip;
   if (ip === null) return;
@@ -197,7 +199,7 @@ async function enrich(run: Run, card: CardState): Promise<void> {
       body: JSON.stringify({ [card.family]: ip }),
       signal: run.controller.signal,
       cache: "no-store",
-      credentials: "omit",
+      credentials: "same-origin",
     }, API_TIMEOUT_MS);
     if (!isCurrent(run)) return;
     const result = parseLookupResponse(data, card.family, ip);
@@ -231,7 +233,7 @@ async function loadConnection(run: Run): Promise<void> {
       headers: { Accept: "application/json" },
       signal: run.controller.signal,
       cache: "no-store",
-      credentials: "omit",
+      credentials: "same-origin",
     }, API_TIMEOUT_MS);
     if (!isCurrent(run)) return;
     run.connection = parseConnectionResponse(data);

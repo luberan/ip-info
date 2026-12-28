@@ -27,6 +27,7 @@ const checks = [
   { path: "/api/", status: 404, api: true, mime: /^application\/json/, error: "not_found" },
   { path: "/api/connection", status: 200, api: true, mime: /^application\/json/ },
   { path: "/api/connection", status: 200, api: true, mime: /^application\/json/, navigate: true },
+  { path: "/api/connection", method: "HEAD", status: 200, api: true, mime: /^application\/json/ },
   { path: "/api/connection", method: "POST", status: 405, api: true, mime: /^application\/json/, error: "method_not_allowed" },
   { path: "/api/lookup", status: 405, api: true, mime: /^application\/json/, error: "method_not_allowed" },
   {
@@ -101,13 +102,14 @@ try {
 
     if (check.api) {
       assert.equal(response.headers["access-control-allow-origin"], undefined);
-      if (check.status === 405) assert.equal(response.headers.allow, check.path === "/api/lookup" ? "POST" : "GET");
+      if (check.status === 405) assert.equal(response.headers.allow, check.path === "/api/lookup" ? "POST" : "GET, HEAD");
       assert.equal(response.headers["cross-origin-resource-policy"], "same-origin");
       for (const name of ["Cache-Control", "CDN-Cache-Control", "Cloudflare-CDN-Cache-Control"]) {
         assert.equal(response.headers[name.toLowerCase()], "no-store", `${label}: missing ${name}`);
       }
-      const body = JSON.parse(content);
-      if (check.error) assert.equal(body.error?.code, check.error, `${label}: incorrect error code`);
+      const body = check.method === "HEAD" ? null : JSON.parse(content);
+      if (!body) assert.equal(content, "", `${label}: unexpected body`);
+      else if (check.error) assert.equal(body.error?.code, check.error, `${label}: incorrect error code`);
       else {
         assert.ok(Object.hasOwn(body, "ip"), `${label}: missing observed address field`);
         assert.ok(body.metadata && typeof body.metadata === "object", `${label}: missing connection metadata`);

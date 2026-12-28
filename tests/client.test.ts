@@ -74,7 +74,7 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); });
 
 describe("independent browser detection and rendering", () => {
-  it("contacts only the two detectors and the first-party API, without credentials", async () => {
+  it("contacts only the two detectors and the first-party API, with credentials only for the latter", async () => {
     const app = await import("../src/client/app");
     await app.initialLoad;
     const calls = fetchMock.mock.calls;
@@ -83,9 +83,11 @@ describe("independent browser detection and rendering", () => {
     ].sort());
     const submissions = [];
     for (const [url, init] of calls) {
-      expect(init?.credentials).toBe("omit");
       if (ipifyRequests.has(String(url))) {
-        expect(init).toMatchObject({ mode: "cors", referrerPolicy: "no-referrer" });
+        expect(init).toMatchObject({ mode: "cors", referrerPolicy: "no-referrer", credentials: "omit" });
+      } else {
+        // A Cloudflare clearance cookie must accompany API requests on a challenged connection.
+        expect(init?.credentials).toBe("same-origin");
       }
       if (String(url) === "/api/lookup") {
         expect(init?.method).toBe("POST");

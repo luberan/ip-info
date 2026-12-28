@@ -120,10 +120,22 @@ describe("bounded JSON transport", () => {
     await expect(fetchJson("https://example.net/data")).rejects.toMatchObject({ reason });
   });
 
-  it("reports transport failures explicitly", async () => {
-    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockRejectedValue(new TypeError("Network failed")));
-    await expect(fetchJson("https://example.net/data")).rejects.toMatchObject({ reason: "network_error" });
-  });
+  // Browsers throw a TypeError. The Workers runtime throws a plain Error.
+  it.each([new TypeError("Failed to fetch"), new Error("Network connection lost.")])(
+    "reports transport failures explicitly for %s",
+    async (failure) => {
+      vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockRejectedValue(failure));
+      await expect(fetchJson("https://example.net/data")).rejects.toMatchObject({ reason: "network_error" });
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(new TextEncoder().encode("{")); },
+        pull(controller) { controller.error(failure); },
+      }, { highWaterMark: 2 });
+      vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(new Response(body, {
+        headers: { "Content-Type": "application/json" },
+      })));
+      await expect(fetchJson("https://example.net/data")).rejects.toMatchObject({ reason: "network_error" });
+    },
+  );
 
   it("aborts a stalled fetch at its deadline", async () => {
     vi.useFakeTimers();
