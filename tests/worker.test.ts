@@ -207,8 +207,11 @@ describe("POST /api/lookup", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     fetchMock.mockImplementation(async (input) => {
       const network = new URL(String(input)).hostname === "api.ipinfo.io";
-      if (network === (service === "network")) throw new Error("sensitive provider details");
-      return upstreamResponse(input);
+      const response = upstreamResponse(input);
+      if (network === (service === "network")) {
+        Object.defineProperty(response, "headers", { get() { throw new Error("sensitive provider details"); } });
+      }
+      return response;
     });
     const response = await worker.fetch(lookupRequest({ ipv4: IPV4 }), { IPINFO_TOKEN: "secret-test-token" });
     const content = await response.text();
@@ -220,6 +223,16 @@ describe("POST /api/lookup", () => {
       reverseDns: service === "DNS" ? failure : { status: "ok" },
     });
     expect(log).toHaveBeenCalledExactlyOnceWith(`Unexpected ${service} lookup failure.`);
+  });
+
+  it("reports a connection lost in the Workers runtime as a network error without logging it", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    fetchMock.mockRejectedValue(new Error("Network connection lost."));
+    const response = await worker.fetch(lookupRequest({ ipv4: IPV4 }), { IPINFO_TOKEN: "test-token" });
+    expect(await response.json()).toMatchObject({
+      ipv4: { network: { status: "error", reason: "network_error" }, reverseDns: { status: "error", reason: "network_error" } },
+    });
+    expect(log).not.toHaveBeenCalled();
   });
 
   it("uses Cloudflare network metadata only for the directly observed address", async () => {
@@ -480,8 +493,11 @@ describe("API routing and response security", () => {
   });
 
   it.each([
-    ["/api/connection", "POST", 405, "GET"],
+    ["/api/connection", "GET", 200, null],
+    ["/api/connection", "HEAD", 200, null],
+    ["/api/connection", "POST", 405, "GET, HEAD"],
     ["/api/lookup", "GET", 405, "POST"],
+    ["/api/lookup", "HEAD", 405, "POST"],
     ["/api/lookup", "OPTIONS", 405, "POST"],
     ["/api/unknown", "GET", 404, null],
   ])("uses a proper response for %s %s", async (path, method, status, allow) => {

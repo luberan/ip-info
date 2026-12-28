@@ -116,7 +116,8 @@ statements and functions, and 90% for branches.
 `test:browser` includes the full `test:smoke` build and checks below. It also
 drives the local Worker in headless Chrome via Playwright. It checks both
 address families, copy feedback at three viewport widths, removal of stale
-IPv6 data after refresh, and the connection link with JavaScript disabled.
+IPv6 data after refresh, the clearance cookie on API requests, and the connection
+link with JavaScript disabled.
 Browser requests to ipify and Worker requests to IPinfo and DNS use fixtures.
 The Ubuntu CI runner includes Chrome. Locally, install Chrome or Chromium and
 set `CHROME_PATH` to the executable if needed. The ordinary `npm test` and
@@ -217,6 +218,7 @@ No personalized response is placed in the Workers Cache API.
 ```
 
 This is an illustrative shape, not real visitor data. Missing fields are `null`.
+`HEAD` requests are also accepted and return the headers without a body.
 If no trusted address is available, `ip`, `family`, and `ipSource` are `null` and
 `reason` is `client_ip_unavailable` or `pseudo_ipv4_without_ipv6`.
 `ipSource` is `cf-connecting-ipv6` when restoring a Pseudo IPv4 overwrite.
@@ -370,6 +372,11 @@ persistent browser storage and does not log IP addresses. Before the browser
 caches a page for history navigation, the page clears displayed results and copy
 values. Restoring it starts a fresh check. Unexpected failures
 have generic diagnostics with no request, token, or upstream payload logging.
+
+The application sets and reads no cookies. The page's own API requests still send
+same-origin cookies: if the zone presents a Cloudflare challenge, the visitor's
+`cf_clearance` cookie must accompany them or Cloudflare blocks them. Requests to
+ipify always omit credentials.
 
 Wrangler disables Workers Logs, invocation logs, tracing, and Logpush. This does
 **not** eliminate Cloudflare's infrastructure/security processing or logs operated
